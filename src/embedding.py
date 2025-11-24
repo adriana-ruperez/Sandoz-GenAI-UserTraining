@@ -1,6 +1,4 @@
 from typing import List, Any
-#from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 import numpy as np
 
 class EmbeddingPipeline:
@@ -12,7 +10,7 @@ class EmbeddingPipeline:
         print(f"[INFO] Loaded embedding model: {model_name}")
 
     def embed_chunks(self, chunks: List[Any]) -> np.ndarray:
-        texts = [chunk.page_content for chunk in chunks]
+        texts = [chunk["content"] for chunk in chunks]
         print(f"[INFO] Generating embeddings for {len(texts)} chunks...")
         resp = self.model.create(model="text-embedding-3-small", input=texts)
         # OpenAI client returns an object with .data containing embeddings

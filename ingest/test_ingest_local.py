@@ -18,7 +18,7 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PDF_DIR = os.path.join(REPO_ROOT, "pdfs")
 
 
-def find_pdfs(limit: int = 3):
+def find_pdfs(limit: int = 1):
     pattern = os.path.join(PDF_DIR, "**", "*.pdf")
     files = glob.glob(pattern, recursive=True)
     return sorted(files)[:limit]

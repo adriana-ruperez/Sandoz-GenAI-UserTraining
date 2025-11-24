@@ -42,6 +42,7 @@ def ingest_documents(data_dir: str):
     updated = 0
 
     # Initialize pipeline
+    loader = CustomDocumentLoader()
     emb_pipe = EmbeddingPipeline(client)
 
     # Process each doc individually
@@ -56,13 +57,11 @@ def ingest_documents(data_dir: str):
             continue
 
         # 2: Load and process PDF file
-        try:
-            loader = CustomDocumentLoader(file_path=pdf_path)
-            chunks = loader.load()
-        except Exception as e:
-            tqdm.write(f"[ERROR] Docling failed to load '{file_name}': {e}")
-            continue
-        
+        document_text = loader.process_document(pdf_path=pdf_path)
+
+        # 3: Chunk the document
+        chunks = loader.chunk_text(document_text, page_break_placeholder="[PAGE_BREAK]")
+
         # 4: Embeddings
         embeddings = emb_pipe.embed_chunks(chunks)
         if hasattr(embeddings, "data"):
@@ -90,14 +89,13 @@ def ingest_documents(data_dir: str):
             updated += 1
 
         # 7: Insert New / Updated Document
-        body = "\n".join([c.page_content for c in chunks])
+        body = "\n".join([c["content"] for c in chunks])
         pdf_url = operator.upload_pdf(pdf_path)  # generate URL for that document stored in our Supabase storage bucket 
         doc_id = operator.upsert_document(file_name, body, content_hash, embedding_avg, pdf_url)
 
         # 8: Insert chunk and chunk_embeddings
         for idx, (chunk, emb) in enumerate(zip(chunks, embeddings)):
-            page_number = chunk.metadata.get('page', None)  # Saved by langchain
-            chunk_id = operator.upsert_chunk(doc_id, idx, chunk.page_content, page_number)
+            chunk_id = operator.upsert_chunk(doc_id, idx, chunk["content"], chunk["page_number"])
             operator.insert_chunk_embedding(chunk_id, emb)
         
         tqdm.write(f"[DONE] Uploaded '{file_name}' with {len(chunks)} chunks")

@@ -1,6 +1,5 @@
 # ingest/docling_loader.py
 import os
-from modelscope import snapshot_download
 from docling.datamodel.base_models import InputFormat
 from docling.datamodel.pipeline_options import (PdfPipelineOptions, RapidOcrOptions, smolvlm_picture_description)
 from docling.document_converter import DocumentConverter, PdfFormatOption
@@ -39,29 +38,64 @@ class CustomDocumentLoader:
         """Convert the PDF and return a Docling Document object"""
         conversion_result = self.converter.convert(pdf_path)
         return conversion_result.document
+    
+    @staticmethod
+    def chunk_text(markdown_text: str, page_break_placeholder: str = "[PAGE_BREAK]") -> list[dict]:
+        """
+        Split markdown text into chunks using page breaks.
+        """
+        raw_chunks = markdown_text.split(page_break_placeholder)
+        chunks = []
+
+        for idx, content in enumerate(raw_chunks):
+            content = content.strip()
+            if not content:
+                continue  # skip empty pages
+            chunks.append({
+                "chunk_idx": idx,
+                "page_number": idx + 1,
+                "content": content
+            })
+
+        return chunks
+
 
     @staticmethod
     def _extract_image_annotations(document) -> list[str]:
-        """Extract text annotations from all images in the document."""
+        """
+        Extract text annotations from all images in the document.
+        If multiple annotations exist for an image, take the first one.
+        If no annotation exists, store None.
+        """
         annotations = []
         for picture in document.pictures:
-            for annotation in picture.annotations:
-                annotations.append(annotation.text)
-
-        assert len(annotations) == len(document.pictures), "Number of annotations does not match number of pictures."
-
+            if picture.annotations:
+                annotations.append(picture.annotations[0].text)
+            else:
+                annotations.append(None)  # No description for this image
         return annotations
-    
 
     @staticmethod
-    def replace_occurrences(text: str, to_replace: str, replacements: str) -> str:
-        """Replace occurrences of image placeholder with image description."""
-        for replacement in replacements:
-            if to_replace in text:
-                text = text.replace(to_replace, replacement, 1)
-            else:
-                raise ValueError(f"'{to_replace}' not found in text for replacement ({replacement}).")
-        return text
+    def _replace_occurrences(text: str, to_replace: str, replacements: list[str]) -> str:
+        """
+        Replace occurrences of image placeholder with image description.
+        If no description exists, remove the placeholder.
+        """
+        parts = text.split(to_replace)
+        if len(parts) == 1:
+            # No placeholders found
+            return text
+
+        new_text = parts[0]
+        for i, replacement in enumerate(replacements):
+            if i + 1 < len(parts):
+                desc = replacement if replacement else ""
+                new_text += desc + parts[i + 1]
+
+        if len(replacements) < len(parts) - 1:
+            new_text += "".join(parts[len(replacements)+1:])
+
+        return new_text
     
 
     @staticmethod
@@ -77,9 +111,9 @@ class CustomDocumentLoader:
             generate_page_images=True,
             images_scale=1.0, 
             do_picture_description=True,
-            ocr_options = RapidOcrOptions(),
             picture_description_options=smolvlm_picture_description
         )
+        pipeline_options.ocr_options = RapidOcrOptions(backend="torch")
 
         # Document converter
         converter = DocumentConverter(

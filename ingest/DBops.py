@@ -148,7 +148,7 @@ class DatabaseOperator():
 
         # Delete from Supabase Storage
         if file_path:
-            self.delete_pdf(os.path.basename(file_path))
+            self.delete_pdf(file_path)
 
     
     def upsert_document(self, file_name, body, content_hash, embedding_avg, pdf_url):
