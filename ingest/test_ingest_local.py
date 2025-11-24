@@ -54,6 +54,7 @@ def main():
 
     print(f"Found {len(pdfs)} pdf(s) to process:\n")
 
+    loader = CustomDocumentLoader()
     for pdf_path in pdfs:
         name = Path(pdf_path).name
         print(f"\n--- Processing: {name} ---")
@@ -61,8 +62,8 @@ def main():
 
         # Convert using Docling (RapidOCR)
         try:
-            loader = CustomDocumentLoader(file_path=pdf_path)
-            doc = loader.convert()
+            document_text = loader.process_document(pdf_path=pdf_path)
+
         except Exception as e:
             print(f"[ERROR] Conversion failed for {name}: {e}")
             continue
@@ -71,34 +72,10 @@ def main():
         out_dir = os.path.dirname(__file__)
         out_txt_path = os.path.join(out_dir, f"{Path(pdf_path).stem}_OCR_DUMP.txt")
 
-        try:
-            with open(out_txt_path, "w", encoding="utf-8") as f:
-                f.write(f"Source PDF: {pdf_path}\n\n")
+        with open(out_txt_path, "w", encoding="utf-8") as f:
+            f.write(document_text)
 
-                for page_num, page in doc.pages.items():
-                    f.write(f"=== PAGE {page_num} ===\n")
-
-                    page_texts = extract_page_text_with_ocr(page)
-
-                    if not page_texts:
-                        f.write("[NO TEXT EXTRACTED]\n\n")
-                        continue
-
-                    for el in page_texts:
-                        f.write(f"-- ELEMENT {el['element_index']} --\n")
-                        if el["text"]:
-                            f.write(f"> OCR / semantic text:\n{el['text']}\n")
-                        if el["markdown"]:
-                            f.write(f"> Markdown version:\n{el['markdown']}\n")
-                        if el["content"]:
-                            f.write(f"> Content field:\n{el['content']}\n")
-                        f.write("\n")  # separate elements
-
-            print(f"Wrote OCR + semantic dump to: {out_txt_path}")
-
-        except Exception as e:
-            print(f"[WARN] Could not write output file: {e}")
-
+        
         elapsed = time.time() - start
         print(f"Finished {name} in {elapsed:.1f}s")
 

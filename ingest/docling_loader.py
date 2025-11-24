@@ -2,7 +2,7 @@
 import os
 from modelscope import snapshot_download
 from docling.datamodel.base_models import InputFormat
-from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions
+from docling.datamodel.pipeline_options import (PdfPipelineOptions, RapidOcrOptions, smolvlm_picture_description)
 from docling.document_converter import DocumentConverter, PdfFormatOption
 
 
@@ -12,49 +12,73 @@ class CustomDocumentLoader:
     Converts a PDF into a Docling Document with OCR.
     """
 
-    def __init__(self, file_path: str):
-        self.file_path = file_path
-        self.converter = self._configure_rapidocr_converter()
+    def __init__(self):
+        self.image_placeholder = "[IMAGE]"
+        self.page_break_placeholder = "[PAGE_BREAK]"
+        self.converter = self._configure_ocr_converter()
 
-    def convert(self):
+
+
+    def process_document(self, pdf_path: str = None, n_pages : int = -1) -> str:
+        """Process the PDF and return the text with image annotations."""
+        document = self.convert(pdf_path)
+        annotations = self._extract_image_annotations(document)
+        text = document.export_to_markdown(
+            image_placeholder=self.image_placeholder,
+            page_break_placeholder=self.page_break_placeholder
+        )
+        text = self._replace_occurrences(text, self.image_placeholder, annotations)
+
+        if n_pages == -1:
+            return text
+        
+        return self.page_break_placeholder.join(text.split(self.page_break_placeholder)[:n_pages])  
+
+
+    def convert(self, pdf_path: str = None):
         """Convert the PDF and return a Docling Document object"""
-        conversion_result = self.converter.convert(self.file_path)
+        conversion_result = self.converter.convert(pdf_path)
         return conversion_result.document
 
     @staticmethod
-    def _configure_rapidocr_converter() -> DocumentConverter:
+    def _extract_image_annotations(document) -> list[str]:
+        """Extract text annotations from all images in the document."""
+        annotations = []
+        for picture in document.pictures:
+            for annotation in picture.annotations:
+                annotations.append(annotation.text)
+
+        assert len(annotations) == len(document.pictures), "Number of annotations does not match number of pictures."
+
+        return annotations
+    
+
+    @staticmethod
+    def replace_occurrences(text: str, to_replace: str, replacements: str) -> str:
+        """Replace occurrences of image placeholder with image description."""
+        for replacement in replacements:
+            if to_replace in text:
+                text = text.replace(to_replace, replacement, 1)
+            else:
+                raise ValueError(f"'{to_replace}' not found in text for replacement ({replacement}).")
+        return text
+    
+
+    @staticmethod
+    def _configure_ocr_converter() -> DocumentConverter:
         """
         Configure Docling pipeline to use RapidOCR with ONNX models.
         Downloads RapidOCR models if needed.
         """
-        # Download RapidOCR models from Hugging Face via ModelScope
-        download_path = snapshot_download(repo_id="RapidAI/RapidOCR")
-
-        det_model_path = os.path.join(
-            download_path, "onnx", "PP-OCRv5", "det", "ch_PP-OCRv5_server_det.onnx"
-        )
-        rec_model_path = os.path.join(
-            download_path, "onnx", "PP-OCRv5", "rec", "ch_PP-OCRv5_rec_server_infer.onnx"
-        )
-        cls_model_path = os.path.join(
-            download_path, "onnx", "PP-OCRv4", "cls", "ch_ppocr_mobile_v2.0_cls_infer.onnx"
-        )
-
-        # RapidOCR options
-        ocr_options = RapidOcrOptions(
-            det_model_path=det_model_path,
-            rec_model_path=rec_model_path,
-            cls_model_path=cls_model_path,
-        )
 
         # PDF pipeline options
         pipeline_options = PdfPipelineOptions(
-            ocr_options=ocr_options,
             do_ocr=True,
             generate_page_images=True,
-            images_scale=1.0,
-            do_table_structure=True,
-            table_structure_options={"do_cell_matching": True},
+            images_scale=1.0, 
+            do_picture_description=True,
+            ocr_options = RapidOcrOptions(),
+            picture_description_options=smolvlm_picture_description
         )
 
         # Document converter
@@ -64,3 +88,4 @@ class CustomDocumentLoader:
             }
         )
         return converter
+    
