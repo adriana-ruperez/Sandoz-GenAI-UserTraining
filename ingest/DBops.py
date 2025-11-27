@@ -9,55 +9,44 @@ from pathlib import Path
 import glob
 
 class DatabaseOperator():
-    def __init__(self, url: str, key: str, path: str):
+    def __init__(self, url: str, key: str, path: str | None = None):
         load_dotenv()
         self.conn = psycopg.connect(os.getenv("DATABASE_URL"))
         self.client = supabase.create_client(url, key)
-        self.data_dir = path
         self.bucket = "pdfs"
-        self.pdf_files = self._get_pdf_files(self.data_dir)
+        
+        # self.data_dir = path
+        self.pdf_files = self._get_pdf_files()
     
     
-    def upload_pdf(self, file_path: str):
-        """Upload PDF to Supabase Storage and return public URL."""
-        file_name = os.path.basename(file_path)
-        
-        with open(file_path, "rb") as f:
-            data = f.read()
-        # Overwrite if existing
+    def download_from_supabase(self, file_name, temp_dir="./temp_pdfs"):  
+        '''
+        Download from Supabase Storage to temp local Dir.
+        As hashes, chunks and embeddings are computed in our machine, it needs
+        the files locally during that process
+        '''
+    
+        # Create temp dir if not existing
+        os.makedirs(temp_dir, exist_ok=True)
+        local_path = os.path.join(temp_dir, file_name)
+
         try:
-            # use the client created in __init__ (self.client)
-            self.client.storage.from_(self.bucket).upload(
-                path=file_name,
-                file=data,
-                file_options={"cache-control": "3600", "upsert": "true", "content-type": "application/pdf"},
-            )
-        except Exception as e:
-            print(f"[ERROR] Failed to upload {file_name} to Supabase: {e}")
-            return None
+            # Download file
+            res = self.client.storage.from_(self.bucket).download(file_name)
 
-        # Generate public or signed URL
-        try:
-            url = self.client.storage.from_(self.bucket).get_public_url(file_name)
-            return url
+            # Save temporarly
+            with open(local_path, 'wb') as f:
+                f.write(res)
+
+            return local_path
+
         except Exception as e:
-            print(f"[ERROR] Failed to get public URL for {file_name}: {e}")
+            print(f"[ERROR] Failed to download {file_name}: {e}")
             return None
         
-
-    def delete_pdf(self, file_path: str):
-        """Delete PDF from Supabase Storage."""
-        file_name = os.path.basename(file_path)
-        if file_name:
-            res = self.client.storage.from_(self.bucket).remove([file_name])
-            if res.get("error"):
-                print(f"[ERROR] Could not delete {file_name} from Supabase: {res['error']}")
-            else:
-                print(f"[DELETE] {file_name} removed from Supabase")
-
 
     def compute_pdf_hash(self, file_path: str) -> str:
-        """Compute hash SHA256 of PDF binary content."""
+        """Compute hash SHA256 of PDF binary content"""
 
         sha256 = hashlib.sha256()
         with open(file_path, 'rb') as f:
@@ -66,44 +55,48 @@ class DatabaseOperator():
         return sha256.hexdigest()
     
 
-    def check_hash(self, content_hash):
-        """Verifies if an existent document already has this hash """
+    def hash_exists(self, content_hash):
+        """Check Existing / Duplicates
+        Verifies if an existent document already has this hash """
 
         with self.conn.cursor() as cur:
-            cur.execute("SELECT id, file_name " \
-            "FROM documents " \
-            "WHERE content_hash = %s", (content_hash,))
+            cur.execute("SELECT id, file_name FROM documents WHERE content_hash = %s", (content_hash,))
             return cur.fetchone()
-        
-        
-    def archive_old_version(self, file_path: str) -> str:
-        """Move old PDF (when it has been replaced by an updated version) 
-        to folder /pdfs/archived/"""
-
-        archive_dir = os.path.join(os.path.dirname(file_path), "archived")
-        os.makedirs(archive_dir, exist_ok=True)
-        
-        dest = os.path.join(archive_dir, os.path.basename(file_path))
-        
-        # If already existing in archived, add timestamp
-        if os.path.exists(dest):
-            from datetime import datetime
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            name, ext = os.path.splitext(os.path.basename(file_path))
-            dest = os.path.join(archive_dir, f"{name}_{timestamp}{ext}")
-        
-        shutil.move(file_path, dest)
-        return dest
     
 
-    def find_similar_document(self, embedding_avg, file_path: str, threshold=0.95):
+    def archive_old_version(self, file_name: str) -> str:
+        """Move old PDF (when it has been replaced by an updated version) to folder /pdfs/archived/ in Supabase Storage bucket"""
+
+        try:
+            # 1. Download actual file (in memory)
+            res = self.client.storage.from_(self.bucket).download(file_name)
+
+            # 2. Upload actual file to archived/ 
+            archived_path = f"archived/{file_name}"
+            self.client.storage.from_(self.bucket).upload(
+                path = archived_path,
+                file = res,
+                file_options = {"content-type": "application/pdf", "upsert": "true" }
+                )
+            
+            # 3. Delete original file (from root pdfs/)
+            self.client.storage.from_(self.bucket).remove([file_name])
+
+            print(f"[ARCHIVED] Moved {file_name} to archived/ in bucket Storage")
+            return archived_path
+        
+        except Exception as e:
+            print(f"[ERROR] Failed to archive {file_name} in Storage: {e}")
+            return None
+    
+
+    def find_similar_document(self, embedding_avg, file_name: str, threshold=0.95):
         """
         Detects an updated version using:
         Doc. Embedding Similarity: looks for documents with similar avg embedding (> threshold)
         Filename Similarity: using pg_trm with 0.5 similarity in the filename
         Returns (doc_id, file_name, similarity) of the most similar.
         """
-        file_name = os.path.basename(file_path)
         with self.conn.cursor() as cur:
             cur.execute("""
                 SELECT 
@@ -124,8 +117,9 @@ class DatabaseOperator():
             return None
         
     
-    def delete_document_cascade(self, doc_id, file_path: str = None):
+    def delete_document_cascade(self, doc_id, file_name=None, should_archive = False):
         """ Deletes document and all its associated chunks/embeddings"""
+        
         with self.conn.cursor() as cur:
             # 1st delete chunk_embeddings
             cur.execute("""
@@ -140,18 +134,16 @@ class DatabaseOperator():
             
             # Finally delete the document
             cur.execute("DELETE FROM documents WHERE id = %s", (doc_id,))
+        self.conn.commit()
 
-        # Delete from /pdfs
-        if file_path and os.path.exists(file_path):
-            archived_path = self.archive_old_version(file_path)
-            tqdm.write(f"[ARCHIVE] Moved old file to: {archived_path}")
-
-        # Delete from Supabase Storage
-        if file_path:
-            self.delete_pdf(file_path)
+        # Delete from /pdfs 
+        if file_name and should_archive:
+            self.archive_old_version(file_name)
 
     
     def upsert_document(self, file_name, body, content_hash, embedding_avg, pdf_url):
+        '''Insert doc in table 'documents' and return doc ID'''
+
         with self.conn.cursor() as cur:
             cur.execute("""
                 INSERT INTO documents (file_name, body, content_hash, embedding_avg, pdf_url)
@@ -159,10 +151,13 @@ class DatabaseOperator():
                 RETURNING id
             """, (file_name, body, content_hash, embedding_avg, pdf_url))
             doc_id = cur.fetchone()[0]
+        self.conn.commit()
         return doc_id
 
 
     def upsert_chunk(self, document_id, idx, content, page_number):
+        '''Insert chunk in table 'chunks' and return chink ID'''
+
         with self.conn.cursor() as cur:
             cur.execute("""
                 INSERT INTO chunks (document_id, chunk_idx, body, page_number)
@@ -170,15 +165,19 @@ class DatabaseOperator():
                 RETURNING id
             """, (document_id, idx, content, page_number))
             chunk_id = cur.fetchone()[0]
+        self.conn.commit()
         return chunk_id
 
 
     def insert_chunk_embedding(self, chunk_id, embedding):
+        '''Insert a chunk embedding in table 'chunk_embeddings'''
+
         with self.conn.cursor() as cur:
             cur.execute("""
                 INSERT INTO chunk_embeddings (chunk_id, embedding)
                 VALUES (%s, %s)
             """, (chunk_id, embedding))
+        self.conn.commit()
 
     
     def sync_deletions(self):
@@ -187,12 +186,22 @@ class DatabaseOperator():
         So if a PDF is manually deleted from the folder, it won't be used to generate answers
         """
 
+        # List files in Storage pdfs/ 
+        try:
+            storage_files = self.client.storage.from_(self.bucket).list()
+            # Only in root pdfs/ (not in pdfs/archived/)
+            existing_names = {
+                f['name'] for f in storage_files
+                if f['name'].endswith('.pdf') and not f['name'].startswith('archived/')
+            }
+        except Exception as e:
+            print(f"[ERROR] Could not list Storage files: {e}")
+            return 0
+
         with self.conn.cursor() as cur:
             cur.execute("SELECT id, file_name FROM documents")
             db_files = cur.fetchall()
-        
-        existing_names = {Path(p).name for p in self.pdf_files}
-        
+                
         deleted_count = 0
         for doc_id, file_name in db_files:
             if file_name not in existing_names:
@@ -202,7 +211,20 @@ class DatabaseOperator():
         
         return deleted_count
     
-    @staticmethod
-    def _get_pdf_files(path: str):
-        """Get list of all PDF files in a directory (recursively)."""
-        return glob.glob(os.path.join(path, '**', '*.pdf'), recursive=True)
+    
+    def _get_pdf_files(self):
+        # List files in bucket Storage
+        try:
+            storage_files = self.client.storage.from_(self.bucket).list()
+            # Filter only those in root /pdfs (not in archived/)
+            pdf_files = [
+                f['name'] for f in storage_files
+                if f['name'].endswith('.pdf') and not f['name'].startswith('archived/')
+            ]
+
+            return pdf_files
+
+        except Exception as e:
+            print(f"[ERROR] Could not list Storage: {e}")
+            return []
+    

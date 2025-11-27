@@ -7,7 +7,7 @@ from docling.document_converter import DocumentConverter, PdfFormatOption
 
 class CustomDocumentLoader:
     """
-    Docling loader configured to use RapidOCR with custom ONNX models.
+    Docling Loader configured to use RapidOCR with custom ONNX models.
     Converts a PDF into a Docling Document with OCR.
     """
 
@@ -20,12 +20,16 @@ class CustomDocumentLoader:
 
     def process_document(self, pdf_path: str = None, n_pages : int = -1) -> str:
         """Process the PDF and return the text with image annotations."""
+
         document = self.convert(pdf_path)
         annotations = self._extract_image_annotations(document)
+
         text = document.export_to_markdown(
             image_placeholder=self.image_placeholder,
             page_break_placeholder=self.page_break_placeholder
         )
+
+        # Replace each image_placeholder with the corresponding image annotation
         text = self._replace_occurrences(text, self.image_placeholder, annotations)
 
         if n_pages == -1:
@@ -38,26 +42,7 @@ class CustomDocumentLoader:
         """Convert the PDF and return a Docling Document object"""
         conversion_result = self.converter.convert(pdf_path)
         return conversion_result.document
-    
-    @staticmethod
-    def chunk_text(markdown_text: str, page_break_placeholder: str = "[PAGE_BREAK]") -> list[dict]:
-        """
-        Split markdown text into chunks using page breaks.
-        """
-        raw_chunks = markdown_text.split(page_break_placeholder)
-        chunks = []
 
-        for idx, content in enumerate(raw_chunks):
-            content = content.strip()
-            if not content:
-                continue  # skip empty pages
-            chunks.append({
-                "chunk_idx": idx,
-                "page_number": idx + 1,
-                "content": content
-            })
-
-        return chunks
 
 
     @staticmethod
@@ -123,3 +108,23 @@ class CustomDocumentLoader:
         )
         return converter
     
+
+    @staticmethod
+    def chunk_text(markdown_text: str, page_break_placeholder: str = "[PAGE_BREAK]") -> list[dict]:
+        """
+        Split markdown text into chunks using page breaks.
+        """
+        raw_chunks = markdown_text.split(page_break_placeholder)
+        chunks = []
+
+        for idx, content in enumerate(raw_chunks):
+            content = content.strip()
+            if not content:
+                continue  # skip empty pages
+            chunks.append({
+                "chunk_idx": idx,
+                "page_number": idx + 1,
+                "content": content
+            })
+
+        return chunks
