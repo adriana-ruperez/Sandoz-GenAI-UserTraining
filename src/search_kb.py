@@ -19,9 +19,13 @@ def vector_search(qvec, k=12, topic_id=None):
     """
     Perform similarity search using cosine distance on chunk embeddings.
     Joins `chunk_embeddings` -> `chunks` -> `documents`.
+
+    If `topic_id` is provided it must be the topic's id (UUID/int), not
+    the topic name. Passing a topic name here will cause a type error
+    when compared against `c.topic_id` in Postgres.
     """
     with conn.cursor() as cur:
-        if topic_id:
+        if topic_id is not None:
             cur.execute("""
                 SELECT 
                     c.id AS chunk_id,
@@ -101,10 +105,12 @@ def keyword_search(query, k=12, topic_id=None):
     
 
 
-def fuse(vec_hits, key_hits, alpha=0.6, top=8, relevance_threshold=0.1):
+def fuse(vec_hits, key_hits, alpha=0.6, top_k=8, relevance_threshold=0.1):
     """
     Combine vector search and keyword search scores using a weighted fusion.
     alpha controls the weight given to vector similarity.
+
+    Returns the top_k Chunks info (Citations data)
     """
     S = defaultdict(float) # Weighted sum of scores per chunk
     M = {}  # chunk snippet (txt), source doc (filename), doc id (did) and page number (page_num) for each chunk
@@ -124,7 +130,7 @@ def fuse(vec_hits, key_hits, alpha=0.6, top=8, relevance_threshold=0.1):
     if len(S) == 0:
         return []
 
-    ranked = sorted(S.items(), key=lambda x: x[1], reverse=True)[:top]
+    ranked = sorted(S.items(), key=lambda x: x[1], reverse=True)[:top_k]
 
     # Return the info we want in the Citations JSON
     return [
@@ -143,11 +149,16 @@ def fuse(vec_hits, key_hits, alpha=0.6, top=8, relevance_threshold=0.1):
 
 
 def detect_topic(query: str):
+    '''
+    used to focus only on the chunks of the detected topic depending on the query, so only
+    chunks from that topic will be retrieved
+    '''
+
     with conn.cursor() as cur:
         cur.execute("SELECT id, name, description, key_words FROM topics;")
-        topics = cur.fetchall()  # Each row: (id, name, description, [keywords])
+        topics = cur.fetchall()  # All topics; each row: (id, name, description, [keywords])
 
-    query_emb = _embed(query) #emb query
+    query_emb = _embed(query) # Query Embedding
     scored_topics = []
 
     for tid, name, description, keywords in topics:
@@ -155,8 +166,8 @@ def detect_topic(query: str):
         topic_text = f"Name: {name}\nDescription: {description}\nKeywords: {', '.join(keywords or [])}"
         topic_emb = _embed(topic_text)
 
-        # semantic similarity between both 
-        sim = dot(query_emb, topic_emb) / (norm(query_emb) * norm(topic_emb) + 1e-8) #cosine similarity between the two embeddings
+        # Cosine similarity between query embedding and topic_text embedding 
+        sim = dot(query_emb, topic_emb) / (norm(query_emb) * norm(topic_emb) + 1e-8)
 
         # Bonus for exact keywords
         #kw_score = sum(1 for kw in (keywords or []) if kw.lower() in query.lower())
@@ -166,16 +177,17 @@ def detect_topic(query: str):
         final_score=sim
         scored_topics.append((tid, name, final_score))
 
-    # order
+    # Ranking of topics for the Query
     scored_topics.sort(key=lambda x: x[2], reverse=True)
 
     if not scored_topics:
         return None, []
 
+    # Top 1 Topic (most similar to the query)
     best_tid, best_name, best_score = scored_topics[0]
     second_score = scored_topics[1][2] if len(scored_topics) > 1 else 0
 
-    # if the best score is not higher than 0.55 or the difference between the 2 first score is small e.g. 0.1 
+     # if the best score is not higher than 0.55 or the difference between the 2 first scores is small e.g. 0.1 
     if best_score < 0.55 or (best_score - second_score < 0.10):
         all_topics = [{"name": name} for _, name, _ in scored_topics]
         return None, all_topics
@@ -206,8 +218,8 @@ def search_kb(query: str, top_k: int = 8, selected_topic_name: str | None = None
                 "status": "choose_topic",
                 "message": "A topic has not been detected. Please, select one of the following topics.",
                 "topics": all_topics
-            }
-        topic_id, topic_name = matched_topic
+            } 
+        topic_id, topic_name = matched_topic # This is the Top-1 similar topic
 
     qvec = _embed(query)
     vec_hits = vector_search(qvec, k=top_k * 2, topic_id=topic_id)

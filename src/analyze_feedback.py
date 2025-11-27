@@ -67,13 +67,13 @@ Clasificación:"""
         
         # Validar que sea una de las tres categorías
         if classification not in ['relevance', 'accuracy', 'completeness']:
-            print(f"⚠️ Clasificación inválida '{classification}', usando 'relevance' por defecto")
+            print(f"⚠️ Invalid Classification '{classification}', using 'relevance' by default")
             return 'relevance'
         
         return classification
     
     except Exception as e:
-        print(f"❌ Error al clasificar: {e}")
+        print(f"❌ Failed to classify: {e}")
         return 'relevance'  # Valor por defecto
 
 
@@ -86,7 +86,7 @@ def update_feedback_type(feedback_id: int, new_type: str) -> bool:
             .execute()
         return True
     except Exception as e:
-        print(f"❌ Error al actualizar feedback {feedback_id}: {e}")
+        print(f"❌ Failed to update feedback {feedback_id}: {e}")
         return False
 
 
@@ -97,7 +97,7 @@ def analyze_and_classify_feedback(auto_update: bool = True):
     """
     
     print("\n" + "="*70)
-    print("📊 ANÁLISIS Y CLASIFICACIÓN DE FEEDBACK")
+    print("📊 FEEDBACK ANALYSIS & CLASSIFICATION")
     print("="*70)
     
     # Obtener feedbacks negativos con comentarios
@@ -108,10 +108,10 @@ def analyze_and_classify_feedback(auto_update: bool = True):
         .order("created_at", desc=True)\
         .execute()
     
-    print(f"\n✅ Encontrados {len(negative_with_comments.data)} feedbacks negativos con comentarios\n")
+    print(f"\n✅ There are {len(negative_with_comments.data)} negative feedbacks with comments\n")
     
     if len(negative_with_comments.data) == 0:
-        print("No hay comentarios para analizar.")
+        print("No comments to analyze.")
         return
     
     # Clasificar cada comentario
@@ -124,7 +124,7 @@ def analyze_and_classify_feedback(auto_update: bool = True):
     for i, feedback in enumerate(negative_with_comments.data, 1):
         print(f"[{i}/{len(negative_with_comments.data)}] Analizando feedback ID: {feedback['id']}")
         print(f"   Query: {feedback['query'][:60]}...")
-        print(f"   Comentario: {feedback['comment'][:80]}...")
+        print(f"   Comment: {feedback['comment'][:80]}...")
         
         # Clasificar el problema
         category = classify_feedback_issue(
@@ -133,7 +133,7 @@ def analyze_and_classify_feedback(auto_update: bool = True):
             answer=feedback['answer']
         )
         
-        print(f"   🏷️  Clasificación: {category}\n")
+        print(f"   🏷️  Classification: {category}\n")
         
         classifications[category].append({
             'id': feedback['id'],
@@ -145,11 +145,11 @@ def analyze_and_classify_feedback(auto_update: bool = True):
         if auto_update:
             success = update_feedback_type(feedback['id'], category)
             if success:
-                print(f"   ✅ Base de datos actualizada\n")
+                print(f"   ✅ Database Updated\n")
     
     # Resumen de clasificaciones
     print("\n" + "="*70)
-    print("📈 RESUMEN DE CLASIFICACIONES")
+    print("📈 CLASSIFICATIONS SUMMARY")
     print("="*70 + "\n")
     
     for category, items in classifications.items():
@@ -163,12 +163,12 @@ def analyze_and_classify_feedback(auto_update: bool = True):
     # Estadísticas finales
     total = sum(len(items) for items in classifications.values())
     print("\n" + "="*70)
-    print("📊 ESTADÍSTICAS")
+    print("📊 STATISTICS")
     print("="*70)
-    print(f"Total analizado: {total}")
-    print(f"Relevancia: {len(classifications['relevance'])} ({len(classifications['relevance'])/total*100:.1f}%)")
-    print(f"Exactitud: {len(classifications['accuracy'])} ({len(classifications['accuracy'])/total*100:.1f}%)")
-    print(f"Completitud: {len(classifications['completeness'])} ({len(classifications['completeness'])/total*100:.1f}%)")
+    print(f"Total analyzed: {total}")
+    print(f"Relevance: {len(classifications['relevance'])} ({len(classifications['relevance'])/total*100:.1f}%)")
+    print(f"Accuracy: {len(classifications['accuracy'])} ({len(classifications['accuracy'])/total*100:.1f}%)")
+    print(f"Completeness: {len(classifications['completeness'])} ({len(classifications['completeness'])/total*100:.1f}%)")
     print("="*70 + "\n")
 
 

@@ -32,6 +32,8 @@ class AdaptivePromptSelector:
         """
         Recupera ejemplos similares usando búsqueda vectorial optimizada.
         Usa la función RPC de Supabase para aprovechar el índice IVF.
+
+        La función RPC es una funcion PostgreSQL creada en Supabase con endpoint
         """
         try:
             # Generar embedding de la consulta
@@ -40,6 +42,7 @@ class AdaptivePromptSelector:
                 return []
             
             # Llamar a la función RPC optimizada
+            # Buscamos nº ejemplos de feedback positivo cuya query fue similar a la actual
             result = supabase.rpc(
                 'match_positive_feedback',
                 {
@@ -56,7 +59,10 @@ class AdaptivePromptSelector:
             return []
     
     def build_few_shot_context(self, examples: List[Dict]) -> str:
-        """Construye contexto few-shot desde ejemplos positivos"""
+        """Construye contexto few-shot desde ejemplos positivos
+        
+            Se construye el contexto few-shot, y se añade al prompt antes de lanzar la respuesta para la query actual
+        """
         if not examples:
             return ""
         
@@ -72,7 +78,7 @@ class AdaptivePromptSelector:
         return "\n".join(context_parts)
     
     def get_feedback_stats(self) -> Dict:
-        """Obtiene estadísticas de feedback"""
+        """Obtiene estadísticas de feedback guardado"""
         try:
             positive = supabase.table("feedback").select("id").eq("rating", 1).execute()
             negative = supabase.table("feedback").select("id").eq("rating", -1).execute()
