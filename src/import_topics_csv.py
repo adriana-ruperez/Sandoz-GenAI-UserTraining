@@ -8,15 +8,6 @@ from pathlib import Path
 load_dotenv()
 conn = psycopg.connect(os.getenv("DATABASE_URL"))
 
-def _parse_bool(val: str | None):
-    if val is None:
-        return None
-    v = val.strip().lower()
-    if v in ("true", "t", "1", "yes", "y", "sí", "si"):
-        return True
-    if v in ("false", "f", "0", "no", "n"):
-        return False
-    return None  # si está vacío o raro, no tocamos is_active
 
 def _parse_keywords_cell(val: str | None):
     """
@@ -29,11 +20,16 @@ def _parse_keywords_cell(val: str | None):
     kws = [p for p in parts if p]
     return kws or None
 
+
 def import_topics_csv(filename: str = "topics_export.csv"):
     """
-    Importa cambios desde el CSV de Descargas a la tabla topics_test.
-    - Actualiza solo campos MANUALES + is_active en filas existentes.
-    - Inserta filas nuevas cuando no hay id pero sí contenido manual.
+    Importa cambios desde el CSV de Descargas a la tabla topics.
+
+    Comportamiento:
+    - Si la fila tiene 'id' -> UPDATE de esa fila en topics.
+    - Si la fila no tiene 'id' pero tiene algún contenido -> INSERT en topics.
+    - Sobrescribe siempre model_topic_index, name, key_words y description
+      con lo que venga en el CSV (vacío -> NULL).
     """
     downloads_dir = Path.home() / "Downloads"
     in_path = downloads_dir / filename
@@ -53,54 +49,12 @@ def import_topics_csv(filename: str = "topics_export.csv"):
         for row in reader:
             row_id = (row.get("id") or "").strip()
             model_idx_raw = (row.get("model_topic_index") or "").strip()
-            name_manual_raw = (row.get("name_manual") or "").strip()
-            kw_manual_raw = (row.get("key_words_manual") or "").strip()
-            is_active_raw = (row.get("is_active") or "").strip()
-            descripcion_raw = (row.get("descripcion") or "").strip()
-            descripcion_manual_raw = (row.get("descripcion_manual") or "").strip()
+            name_raw = (row.get("name") or "").strip()
+            kw_raw = (row.get("key_words") or "").strip()
+            description_raw = (row.get("description") or "").strip()
 
-            # Parse
-            name_manual = name_manual_raw or None
-            key_words_manual = _parse_keywords_cell(kw_manual_raw)
-            is_active = _parse_bool(is_active_raw)
-            descripcion = descripcion_raw or None
-            descripcion_manual = descripcion_manual_raw or None
-
-            # Caso 1: fila ya existente (id presente) -> UPDATE
-            if row_id:
-                # Si no han tocado nada manual ni is_active, nos lo saltamos
-                if (
-                    name_manual is None
-                    and key_words_manual is None
-                    and is_active is None
-                    and descripcion_manual is None
-                ):
-                    skipped += 1
-                    continue
-
-                # UPDATE: solo campos manuales + is_active 
-                cur.execute(
-                    """
-                    UPDATE topics_test
-                    SET
-                        name_manual = %s,
-                        key_words_manual = %s,
-                        is_active = COALESCE(%s, is_active),
-                        descripcion_manual = %s
-                    WHERE id = %s;
-                    """,
-                    (name_manual, key_words_manual, is_active, descripcion_manual, row_id)
-                )
-                updated += 1
-                continue
-
-            # Caso 2: no hay id -> potencial topic nuevo
-            # Si no hay nada manual ni is_active ni descripción manual, ignoramos
-            if not (name_manual or key_words_manual or is_active is not None or descripcion_manual):
-                skipped += 1
-                continue
-
-            # Parse model_topic_index si viene
+            # Parseos
+            # model_topic_index: int o None
             model_idx = None
             if model_idx_raw:
                 try:
@@ -108,33 +62,44 @@ def import_topics_csv(filename: str = "topics_export.csv"):
                 except ValueError:
                     model_idx = None
 
-            # Nombre, keywords y descripción "efectivos" para rellenar campos auto
-            effective_name = name_manual or "Manual topic"
-            effective_kws = key_words_manual or []
-            effective_descripcion = descripcion_manual or descripcion
+            name = name_raw or None
+            key_words = _parse_keywords_cell(kw_raw)
+            description = description_raw or None
 
+            # Fila vacía (sin id y sin contenido relevante) -> skip
+            if not row_id and not (model_idx is not None or name or key_words or description):
+                skipped += 1
+                continue
+
+            # Caso 1: fila existente -> UPDATE
+            if row_id:
+                cur.execute(
+                    """
+                    UPDATE topics
+                    SET
+                        model_topic_index = %s,
+                        name = %s,
+                        key_words = %s,
+                        description = %s
+                    WHERE id = %s;
+                    """,
+                    (model_idx, name, key_words, description, row_id)
+                )
+                updated += 1
+                continue
+
+            # Caso 2: fila nueva (sin id) -> INSERT
             cur.execute(
                 """
-                INSERT INTO topics_test
-                    (model_topic_index, name, key_words,
-                     name_manual, key_words_manual, is_active,
-                     descripcion, descripcion_manual)
-                VALUES (%s, %s, %s, %s, %s, COALESCE(%s, TRUE), %s, %s);
+                INSERT INTO topics (model_topic_index, name, key_words, description)
+                VALUES (%s, %s, %s, %s);
                 """,
-                (
-                    model_idx,
-                    effective_name,
-                    effective_kws,
-                    name_manual,
-                    key_words_manual,
-                    is_active,
-                    effective_descripcion,
-                    descripcion_manual
-                )
+                (model_idx, name, key_words, description)
             )
             inserted += 1
 
     print(f"[INFO] Import finished. Updated: {updated}, Inserted: {inserted}, Skipped: {skipped}")
+
 
 if __name__ == "__main__":
     import_topics_csv()

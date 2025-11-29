@@ -45,14 +45,13 @@ _NMF_MODEL = None
 
 def _get_topic_label(topic_idx: int) -> str:
     """
-    Devuelve el nombre del topic de la tabla a partir de topics_test
-    usando model_topic_index dado un index. Si no existe, devuelve 'Topic N'.
+    Devuelve el nombre del topic desde 'topics' usando model_topic_index.
     """
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT COALESCE(name_manual, name)
-            FROM topics_test
+            SELECT name
+            FROM topics
             WHERE model_topic_index = %s
             ORDER BY id
             LIMIT 1;
@@ -64,7 +63,6 @@ def _get_topic_label(topic_idx: int) -> str:
             return row[0]
 
     return f"Topic {topic_idx+1}"
-
 
 def generate_topic_metadata_with_llm(top_keywords, sample_snippets):
     """
@@ -203,16 +201,15 @@ def init_topic_classifier_from_db(n_components: int = 9, max_features: int = 100
     return True
 
 
-def build_test_topics_from_model(n_top_words: int = 10, n_sample_chunks: int = 15):
+def build_topics_from_model(n_top_words: int = 10, n_sample_chunks: int = 15):
     """
-    Crea los topics (sacando las top keywords y snippets de ejemplo y dándoselas al LLM que genera los topics)
+    Genera los topics definitivos en 'topics':
+    - Top keywords por componente NMF
+    - Snippets representativos
+    - LLM para título + descripción
+    - Inserta (model_topic_index, name, key_words, description)
+    """
 
-    Construye la tabla (DB) topics_test a partir del modelo NMF entrenado:
-    - Saca las top keywords de cada componente (topic).
-    - Elige algunos chunks representativos por topic.
-    - Llama a un LLM para generar name + descripción.
-    - Inserta name + key_words + descripcion en topics_test.
-    """
     global _NMF_MODEL, _VECTORIZER
     if _NMF_MODEL is None or _VECTORIZER is None:
         raise RuntimeError("[ERROR] init_topic_classifier_from_db() must be called first.")
@@ -220,32 +217,27 @@ def build_test_topics_from_model(n_top_words: int = 10, n_sample_chunks: int = 1
     feature_names = _VECTORIZER.get_feature_names_out()
     n_components = _NMF_MODEL.n_components
 
-    # 1) Cogemos todos los textos de chunks para poder elegir ejemplos por topic
     with conn.cursor() as cur:
         cur.execute("SELECT id, body FROM chunks ORDER BY id;")
         rows = cur.fetchall()
 
     if not rows:
-        print("[WARN] No chunks found when building topics_test.")
+        print("[WARN] No chunks found when building topics.")
         return
 
-    chunk_ids = [r[0] for r in rows]
     texts_raw = [r[1] or "" for r in rows]
 
-    # Preprocesar como en entrenamiento
     processed_texts = [preprocess(t) for t in texts_raw]
     X = _VECTORIZER.transform(processed_texts)
-    W = _NMF_MODEL.transform(X) # Matriz de pesos de cada topic en cada chunk
+    W = _NMF_MODEL.transform(X)
 
     topics_payload = []
 
-    for k in range(n_components): # n_components: n topics
-        # 2) Top palabras del componente/topic k
+    for k in range(n_components):
         comp_weights = _NMF_MODEL.components_[k]
         top_idx = comp_weights.argsort()[::-1][:n_top_words]
         top_keywords = [feature_names[i] for i in top_idx]
 
-        # 3) Elegir algunos chunks representativos (los que más peso tienen en este topic)
         topic_weights = W[:, k]
         if (topic_weights > 0).sum() == 0:
             sample_snippets = []
@@ -253,29 +245,43 @@ def build_test_topics_from_model(n_top_words: int = 10, n_sample_chunks: int = 1
             sample_idx = topic_weights.argsort()[::-1][:n_sample_chunks]
             sample_snippets = [texts_raw[i] for i in sample_idx]
 
-        # 4) Llamar al LLM para generar nombre + descripción
         title, description = generate_topic_metadata_with_llm(top_keywords, sample_snippets)
 
         topics_payload.append((k, title, description, top_keywords))
 
-        print(f"[TEST TOPIC {k}] {title}")
+        print(f"[TOPIC {k}] {title}")
         print(f"   keywords: {', '.join(top_keywords[:6])}")
         print(f"   desc: {description[:80]}...")
 
-    # 5) Volcar en topics_test
-    with conn.cursor() as cur:
-        cur.execute("TRUNCATE TABLE topics_test;")
-        for model_idx, name, desc, kws in topics_payload:
-            cur.execute(
-                """
-                INSERT INTO topics_test
-                    (model_topic_index, name, key_words, descripcion, is_active)
-                VALUES (%s, %s, %s, %s, TRUE);
-                """,
-                (model_idx, name, kws, desc)
-            )
+        with conn.cursor() as cur:
+            # Primero limpiamos las referencias desde chunks
+            cur.execute("UPDATE chunks SET topic_id = NULL;")
+            # Luego vaciamos topics de forma segura
+            cur.execute("DELETE FROM topics;")
+
+            # Y ahora insertamos los topics nuevos
+            for model_idx, name, desc, kws in topics_payload:
+                cur.execute(
+                    """
+                    INSERT INTO topics (model_topic_index, name, key_words, description)
+                    VALUES (%s, %s, %s, %s);
+                    """,
+                    (model_idx, name, kws, desc)
+                )
     conn.commit()
-    print(f"[INFO] Created {len(topics_payload)} test topics in 'topics_test'.")
+
+    print(f"[INFO] Created {len(topics_payload)} topics in 'topics'.")
+
+def _load_topic_id_mapping():
+    """
+    Devuelve un dict {model_topic_index: id} desde 'topics'.
+    """
+    mapping = {}
+    with conn.cursor() as cur:
+        cur.execute("SELECT model_topic_index, id FROM topics;")
+        for idx, topic_id in cur.fetchall():
+            mapping[idx] = topic_id
+    return mapping
 
 
 # Clasificación individual
@@ -294,10 +300,18 @@ def classify_topic(text: str) -> str:
 def assign_topics_to_chunks(limit: int | None = None, overwrite: bool = True, batch_size: int = 50, n_process: int = 2):
     """Asigna un topic a cada chunk según el modelo entrenado."""
 
+    global _NMF_MODEL, _VECTORIZER
     if _NMF_MODEL is None or _VECTORIZER is None:
         raise RuntimeError("Initialize classifier with init_topic_classifier_from_db() before classifying chunks.")
 
-    # Overwrite True para hacer asignacion de cero a todos, False para asignar solo chunks sin topic asignado (chunks nuevos)
+    # Mapping: model_topic_index -> topics.id
+    topic_ids = _load_topic_id_mapping()
+    if len(topic_ids) != _NMF_MODEL.n_components:
+        raise RuntimeError(
+            f"Mismatch between topics in DB ({len(topic_ids)}) and NMF components ({_NMF_MODEL.n_components})."
+        )
+
+    # 2) Seleccionar chunks a clasificar
     with conn.cursor() as cur:
         if overwrite:
             q = "SELECT id, body FROM chunks ORDER BY id"
@@ -316,32 +330,26 @@ def assign_topics_to_chunks(limit: int | None = None, overwrite: bool = True, ba
 
     chunk_ids = [r[0] for r in chunks]
     texts = [r[1] for r in chunks]
+
+    # 3) Preprocesar en batch con spaCy
     docs = list(nlp.pipe(texts, batch_size=batch_size, n_process=n_process))
     processed_texts = [
         " ".join([t.lemma_.lower() for t in doc if not t.is_stop and t.is_alpha])
         for doc in docs
     ]
 
+    # 4) Inferir topic más probable
     X = _VECTORIZER.transform(processed_texts)
-    topic_indices = np.argmax(_NMF_MODEL.transform(X), axis=1) # Top 1 topic index for each chunk
+    topic_indices = np.argmax(_NMF_MODEL.transform(X), axis=1)
 
+    # 5) Actualizar chunks.topic_id
     with conn.cursor() as cur:
         for chunk_id, topic_idx in zip(chunk_ids, topic_indices):
-            topic_name = _get_topic_label(topic_idx)
-            # Insertar o recuperar topic_id
-                # topic_name is retrieved from topics_test, look for tis id in topics
-            cur.execute("SELECT id FROM topics WHERE name = %s;", (topic_name,))
-            row = cur.fetchone()
-            if row:
-                topic_id = row[0]
-            else:
-                # If this topic is not in topics table, create it and get its id (just created)
-                cur.execute("INSERT INTO topics (name) VALUES (%s) RETURNING id;", (topic_name,))
-                topic_id = cur.fetchone()[0]
-            # Assign that topic to the chunk
+            topic_id = topic_ids[int(topic_idx)]
             cur.execute("UPDATE chunks SET topic_id = %s WHERE id = %s;", (topic_id, chunk_id))
 
-        try: # Update the list of topics within a document 
+        # 6) Actualizar topics agregados a nivel documento
+        try:
             cur.execute("""
                 UPDATE documents d
                 SET topic = sub.topic
@@ -354,7 +362,7 @@ def assign_topics_to_chunks(limit: int | None = None, overwrite: bool = True, ba
                 WHERE d.id = sub.document_id;
             """)
         except psycopg.errors.UndefinedColumn:
-            print("[WARN] 'documents.topics' does not exist, update is omitted.")
+            print("[WARN] 'documents.topic' does not exist, update is omitted.")
 
     print("[INFO] Topics reassignation completed.")
 
@@ -368,6 +376,6 @@ if __name__ == "__main__":
         # 1) Entrenamos / cargamos modelo de topics
         init_topic_classifier_from_db()
         # 2) Generamos topics_test usando LLM para nombrar
-        build_test_topics_from_model()
+        #build_test_topics_from_model()
     else:
         print(f"[INFO] Unknown mode '{mode}'. Use: python -m src.classification topics_test")

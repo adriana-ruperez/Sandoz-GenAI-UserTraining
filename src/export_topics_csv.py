@@ -1,4 +1,6 @@
-# src/export_topics_test.py
+# src/export_topics.py
+# Para ejecutar este script: python src/export_topics_csv.py
+
 import os
 import csv
 import psycopg
@@ -10,7 +12,7 @@ conn = psycopg.connect(os.getenv("DATABASE_URL"))
 
 def export_topics_csv(filename: str = "topics_export.csv"):
     """
-    Exporta la tabla topics_test a un CSV listo para abrir en Excel.
+    Exporta la tabla topics a un CSV listo para abrir en Excel.
     - Usa ';' como delimitador (típico en Excel en ES).
     - Guarda el archivo en la carpeta Descargas del usuario.
     """
@@ -18,15 +20,11 @@ def export_topics_csv(filename: str = "topics_export.csv"):
         SELECT
             id,
             model_topic_index,
-            name        AS name_auto,
-            key_words   AS key_words_auto,
-            name_manual,
-            key_words_manual,
-            is_active,
-            descripcion,
-            descripcion_manual
-        FROM topics_test
-        ORDER BY model_topic_index NULLS LAST, created_at;
+            name,
+            key_words,
+            description
+        FROM topics
+        ORDER BY model_topic_index NULLS LAST, id;
     """
 
     with conn, conn.cursor() as cur:
@@ -36,7 +34,7 @@ def export_topics_csv(filename: str = "topics_export.csv"):
 
     # Carpeta Descargas del usuario
     downloads_dir = Path.home() / "Downloads"
-    downloads_dir.mkdir(parents=True, exist_ok=True)  # por si acaso
+    downloads_dir.mkdir(parents=True, exist_ok=True)
     out_path = downloads_dir / filename
 
     print(f"[INFO] Exporting {len(rows)} topics to {out_path.resolve()}")
@@ -46,7 +44,7 @@ def export_topics_csv(filename: str = "topics_export.csv"):
         writer = csv.writer(
             f,
             delimiter=';',          # separador de campos
-            quotechar='"',          # para encerrar textos con ; o comas
+            quotechar='"',
             quoting=csv.QUOTE_MINIMAL
         )
         # Cabecera
@@ -55,15 +53,12 @@ def export_topics_csv(filename: str = "topics_export.csv"):
         for row in rows:
             row_list = list(row)
 
-            # key_words_auto = col 3, key_words_manual = col 5 (0-based: 3 y 5)
-            for idx in (3, 5):
-                if idx < len(row_list):
-                    val = row_list[idx]
-                    if isinstance(val, list):
-                        # Convertimos el array en "kw1, kw2, kw3" dentro de la celda
-                        row_list[idx] = ", ".join(str(x) for x in val)
-                    elif val is None:
-                        row_list[idx] = ""
+            # Convertir arrays (key_words) a string "kw1, kw2, kw3"
+            for i, val in enumerate(row_list):
+                if isinstance(val, (list, tuple)):
+                    row_list[i] = ", ".join(str(x) for x in val)
+                elif val is None:
+                    row_list[i] = ""
 
             writer.writerow(row_list)
 
