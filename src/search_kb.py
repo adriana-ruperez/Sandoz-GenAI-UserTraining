@@ -158,8 +158,9 @@ def detect_topic(query: str):
         cur.execute("SELECT id, name, description, key_words FROM topics;")
         topics = cur.fetchall()  # All topics; each row: (id, name, description, [keywords])
 
-    query_emb = _embed(query) # Query Embedding
+    query_emb = _embed(query)  # Query Embedding
     scored_topics = []
+    descriptions = {}  # NUEVO: guardar descripción por topic_id
 
     for tid, name, description, keywords in topics:
         # representative text for each topic
@@ -169,13 +170,12 @@ def detect_topic(query: str):
         # Cosine similarity between query embedding and topic_text embedding 
         sim = dot(query_emb, topic_emb) / (norm(query_emb) * norm(topic_emb) + 1e-8)
 
-        # Bonus for exact keywords
-        #kw_score = sum(1 for kw in (keywords or []) if kw.lower() in query.lower())
-        #kw_score_norm = kw_score / max(1, len(keywords or [])) #normalization
-
         #final_score = 0.8 * sim + 0.2 * kw_score_norm
-        final_score=sim
+        final_score = sim
         scored_topics.append((tid, name, final_score))
+
+        # guardar descripción
+        descriptions[tid] = description or ""
 
     # Ranking of topics for the Query
     scored_topics.sort(key=lambda x: x[2], reverse=True)
@@ -187,13 +187,18 @@ def detect_topic(query: str):
     best_tid, best_name, best_score = scored_topics[0]
     second_score = scored_topics[1][2] if len(scored_topics) > 1 else 0
 
-     # if the best score is not higher than 0.55 or the difference between the 2 first scores is small e.g. 0.1 
+    # if the best score is not higher than 0.55 or the difference between the 2 first scores is small e.g. 0.1 
     if best_score < 0.55 or (best_score - second_score < 0.10):
-        all_topics = [{"name": name} for _, name, _ in scored_topics]
+        all_topics = [
+            {
+                "name": name,
+                "description": descriptions.get(tid, "")
+            }
+            for tid, name, _ in scored_topics
+        ]
         return None, all_topics
 
     return (best_tid, best_name), []
-
 
 
 def search_kb(query: str, top_k: int = 8, selected_topic_name: str | None = None):
@@ -224,5 +229,5 @@ def search_kb(query: str, top_k: int = 8, selected_topic_name: str | None = None
     qvec = _embed(query)
     vec_hits = vector_search(qvec, k=top_k * 2, topic_id=topic_id)
     key_hits = keyword_search(query, k=top_k * 2, topic_id=topic_id)
-    results = fuse(vec_hits, key_hits, alpha=0.6, top=top_k)
+    results = fuse(vec_hits, key_hits, alpha=0.6, top_k=top_k)
     return results

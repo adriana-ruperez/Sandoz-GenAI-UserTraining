@@ -1,4 +1,4 @@
-import os, re  
+import os
 from fastapi import FastAPI
 from pydantic import BaseModel
 from dotenv import load_dotenv
@@ -9,6 +9,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime
 from typing import Optional
 from src.adaptive_prompting import AdaptivePromptSelector
+from src.search_kb_local import search_kb_local
+from src.local_llm import answer_with_local_rag, local_chat
+import re as _re
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -32,6 +35,8 @@ class Ask(BaseModel):
     time_budget: int | None = 30
     level: int | None = 2
     selected_topic_name: str | None = None
+    backend: str | None = "cloud"  # "cloud" (OpenAI) o "local" (LM Studio + RAG local)
+
 
 class FeedbackRequest(BaseModel):
     user_id: str | None = None
@@ -50,6 +55,38 @@ SYSTEM = (
     "Respond briefly (≤ 180 words) in clear steps."
     "Use [n] citations ONLY to refer to the provided passages."
     "DO NOT include a 'Sources:' block in your output; the system will add it.")
+
+SYSTEM_LOCAL = (
+    "Eres un asistente que SOLO puede responder usando los fragmentos de documentos proporcionados.\n"
+    "NO puedes usar ningún conocimiento externo, ni siquiera si estás seguro de que es correcto.\n"
+    "Si la respuesta no se puede deducir claramente de los fragmentos, debes responder EXACTAMENTE:\n"
+    "\"No he encontrado información suficiente en los documentos locales para responder a esta pregunta.\"\n"
+    "Responde en el mismo idioma que la pregunta del usuario.\n"
+    "Si el usuario pregunta en español, responde en español. Si pregunta en inglés, responde en inglés.\n"
+    "Sé claro y preciso, explica todo al detalle (máximo 300 palabras) y usa [n] para citar los fragmentos que utilices."
+)
+
+def build_local_user_prompt(query: str, passages: list[dict]) -> str:
+    ctx = "\n\n".join(
+        [f"[{i+1}] {p['snippet']}" for i, p in enumerate(passages)]
+    )
+
+    instructions = """
+Mandatory rules:
+- You may ONLY use information that appears explicitly in the fragments above.
+- Do NOT add anything that you cannot justify with at least one [n].
+- If you cannot clearly answer using those fragments, respond EXACTLY:
+"I did not find enough information in the local documents to answer this question."
+- Answer in the same language in which the question is asked.
+"""
+
+    return (
+        f"Document fragments (use [n] to cite):\n{ctx}\n\n"
+        f"User question:\n{query}\n\n"
+        f"{instructions}"
+    )
+
+
 
 # Citations from original pdfs and docs
 # "passages": text chunks retrieved from Supabase through vectorial search -> fragments from the PDFs with the embedding, metadata and text/snippet
@@ -85,6 +122,50 @@ def ask(req: Ask):
         [f"Q: {t['query']}\nA: {t['answer']}" for t in past_turns]
     )
 
+    backend = (req.backend or "cloud").lower()
+
+    # ================== MODO LOCAL ==================
+    if backend == "local":
+        # 4L. Buscar en el RAG local
+        passages = search_kb_local(req.query, top_k=6)
+        if not passages:
+            # Si el índice local no tiene nada relevante, no llamamos al modelo
+            answer_text = "No he encontrado información suficiente en los documentos locales para responder a esta pregunta."
+            final_answer = answer_text + "\n\nFuentes:\n" + format_citations([])
+            return {
+                "answer": final_answer,
+                "citations": [],
+                "adaptive_stats": stats,
+            }
+
+        # 5L. Llamar al modelo local con RAG estricto
+        try:
+            text, used_passages = answer_with_local_rag(req.query, passages)
+        except Exception as e:
+            text = f"Error generating local response: {type(e).__name__}."
+            used_passages = passages  # por si acaso
+
+        # 6L. Limpiar posibles bloques de 'Fuentes:' que el modelo invente
+        text = _re.sub(
+            r"\n+Fuentes:\s*(?:\[[^\]]+\].*|\S.*)+$",
+            "",
+            text,
+            flags=_re.IGNORECASE | _re.DOTALL,
+        )
+
+        # 7L. Formatear respuesta final con citas
+        final_answer = text + "\n\nFuentes:\n" + format_citations(used_passages[:6])
+
+        # Guardar en memoria (solo texto)
+        memory.add(user_id, req.query, text)
+
+        return {
+            "answer": final_answer,
+            "citations": used_passages[:6],
+            "adaptive_stats": stats,
+        }
+    
+    
     # 4. Search knowledge base
     search_result = search_kb(req.query, selected_topic_name=req.selected_topic_name)
     if isinstance(search_result, dict) and search_result.get("status") == "choose_topic":
@@ -131,7 +212,7 @@ def ask(req: Ask):
         text = f"Error generating response: {type(e).__name__}."
 
     # Clean and finalize
-    text = re.sub(r"\n+Fuentes:\s*(?:\[[^\]]+\].*|\S.*)+$", "", text, flags=re.IGNORECASE | re.DOTALL)
+    text = _re.sub(r"\n+Fuentes:\s*(?:\[[^\]]+\].*|\S.*)+$", "", text, flags=_re.IGNORECASE | _re.DOTALL)
     if text.count('[') < 2 and len(passages) >= 2:
         text += " [1][2]"
 

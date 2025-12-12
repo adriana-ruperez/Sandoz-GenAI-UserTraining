@@ -77,7 +77,7 @@
           <h1 class="text-xl font-semibold">Sandoz Training Agent</h1>
         </div>
 
-        <!-- Right: toggle + hint -->
+        <!-- Right: toggle + backend -->
         <div class="flex flex-col items-end">
           <button id="langToggle"
             class="btn-flag inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm hover:bg-slate-50"
@@ -85,8 +85,19 @@
             <span id="langFlag" aria-hidden="true">🇬🇧</span>
             <span id="langLabel" class="text-slate-700">EN</span>
           </button>
-          <div id="langHint" class="text-xs text-slate-500 mt-1"></div>
+
+          <!-- Selector de backend -->
+          <div class="mt-2 flex items-center gap-2 text-xs text-slate-600">
+            <span id="backendLabel">Backend:</span>
+            <select id="backendSelect"
+              class="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500">
+              <option value="cloud">Cloud</option>
+              <option value="local">Local</option>
+            </select>
+          </div>
+
         </div>
+
       </div>
     </header>
 
@@ -180,6 +191,7 @@
 
     // --- i18n (UI only) ---
     let currentLang = 'en';
+    let currentBackend = 'cloud';
     const i18n = {
       en: {
         placeholder: "Type your question… (Shift+Enter: line break)",
@@ -191,12 +203,14 @@
         citationsLabel: "Citations:",
         loading: "Generating answer…",
         apiError: "Sorry, there was an error calling the API. Make sure the server is running and CORS is enabled.",
-        hint: "You can switch language by clicking the flag.",
         helpful: "Helpful",
         notHelpful: "Not helpful",
         sendFeedback: "Send feedback",
         feedbackSent: "Sent ✓",
-        feedbackComment: "What could be improved? (optional)"
+        feedbackComment: "What could be improved? (optional)",
+        backendLabel: "Backend:",
+        backendCloud: "Cloud",
+        backendLocal: "Local"
       },
       es: {
         placeholder: "Escribe tu pregunta… (Shift+Enter: salto de línea)",
@@ -208,12 +222,14 @@
         citationsLabel: "Citations:",
         loading: "Generando respuesta…",
         apiError: "Lo siento, hubo un error al llamar a la API. Revisa que el servidor esté activo y CORS habilitado.",
-        hint: "Puedes cambiar el idioma clicando en la bandera.",
         helpful: "Útil",
         notHelpful: "No útil",
         sendFeedback: "Enviar feedback",
         feedbackSent: "Enviado ✓",
-        feedbackComment: "¿Qué se podría mejorar? (opcional)"
+        feedbackComment: "¿Qué se podría mejorar? (opcional)",
+        backendLabel: "Backend:",
+        backendCloud: "Cloud",
+        backendLocal: "Local"
       }
     };
 
@@ -222,7 +238,9 @@
     const langFlag = document.getElementById('langFlag');
     const langLabel = document.getElementById('langLabel');
     const welcomeText = document.getElementById('welcomeText');
-    const langHint = document.getElementById('langHint');
+
+    const backendSelect = document.getElementById('backendSelect');
+    const backendLabelEl = document.getElementById('backendLabel');
 
     function applyI18n() {
       const t = i18n[currentLang];
@@ -230,7 +248,10 @@
       input.placeholder = t.placeholder;
       btn.textContent = t.send;
       welcomeText.textContent = t.welcome;
-      langHint.textContent = t.hint;
+      backendLabelEl.textContent = t.backendLabel;
+      // actualizar textos de las opciones del select
+      backendSelect.options[0].textContent = t.backendCloud;
+      backendSelect.options[1].textContent = t.backendLocal;
 
       if (currentLang === 'en') { langFlag.textContent = '🇬🇧'; langLabel.textContent = 'EN'; }
       else { langFlag.textContent = '🇪🇸'; langLabel.textContent = 'ES'; }
@@ -250,6 +271,10 @@
     langToggle.addEventListener('click', () => {
       currentLang = currentLang === 'en' ? 'es' : 'en';
       applyI18n();
+    });
+
+    backendSelect.addEventListener('change', () => {
+      currentBackend = backendSelect.value; // "cloud" o "local"
     });
 
     function appendUser(text) {
@@ -315,21 +340,104 @@
     });
 
     function showTopicOptions(topics, originalQuery) {
+      // Contenedor general del bloque de selección
       const container = document.createElement('div');
-      container.className = 'flex flex-wrap mt-2 gap-2';
+      container.className = 'mt-3 w-full';
+
+      const box = document.createElement('div');
+      box.className = 'bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-3';
+
+      const title = document.createElement('div');
+      title.className = 'text-sm font-medium text-slate-700';
+      title.textContent = 'Please choose a topic for this question:';
+      box.appendChild(title);
+
+      const list = document.createElement('div');
+      list.className = 'space-y-2';
+
+      let selectedTopicName = null;
+      const topicCards = [];
+
       topics.forEach(t => {
-        const btn = document.createElement('button');
-        btn.textContent = t.name;
-        btn.className = 'bg-indigo-600 text-white px-3 py-1.5 rounded-xl text-sm font-medium hover:bg-indigo-700 transition cursor-pointer';
-        btn.onclick = () => sendSelectedTopic(originalQuery, t.name, container);
-        container.appendChild(btn);
+        const card = document.createElement('div');
+        card.className =
+          'border border-slate-200 rounded-lg bg-white px-3 py-2 text-sm cursor-pointer hover:border-indigo-500 transition';
+
+        const header = document.createElement('div');
+        header.className = 'flex items-center justify-between gap-2';
+
+        const nameEl = document.createElement('div');
+        nameEl.className = 'font-medium text-slate-800';
+        nameEl.textContent = t.name;
+
+        const arrowEl = document.createElement('span');
+        arrowEl.className = 'text-slate-500 text-xs';
+        arrowEl.textContent = '▸';
+
+        header.appendChild(nameEl);
+        header.appendChild(arrowEl);
+        card.appendChild(header);
+
+        const desc = (t.description || '').trim();
+        const descEl = document.createElement('div');
+        descEl.className = 'mt-2 text-xs text-slate-600 leading-snug hidden';
+        descEl.textContent = desc || 'No description available for this topic.';
+        card.appendChild(descEl);
+
+        // Clic en la card = seleccionar + abrir descripción
+        card.addEventListener('click', () => {
+          selectedTopicName = t.name;
+
+          // Reset de todas las cards
+          topicCards.forEach(obj => {
+            obj.card.classList.remove('ring-2', 'ring-indigo-500', 'bg-indigo-50', 'border-indigo-500');
+            obj.desc.classList.add('hidden');
+            obj.arrow.textContent = '▸';
+          });
+
+          // Marcar esta card como seleccionada
+          card.classList.add('ring-2', 'ring-indigo-500', 'bg-indigo-50', 'border-indigo-500');
+          descEl.classList.remove('hidden');
+          arrowEl.textContent = '▾';
+
+          acceptBtn.disabled = false;
+          acceptBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+        });
+
+        topicCards.push({ card, desc: descEl, arrow: arrowEl });
+        list.appendChild(card);
       });
+
+      box.appendChild(list);
+
+      // Botón Aceptar
+      const actions = document.createElement('div');
+      actions.className = 'flex justify-end pt-2';
+
+      const acceptBtn = document.createElement('button');
+      acceptBtn.type = 'button';
+      acceptBtn.textContent = 'Use selected topic';
+      acceptBtn.className =
+        'px-3 py-1.5 rounded-lg text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition disabled:opacity-50 disabled:cursor-not-allowed';
+      acceptBtn.disabled = true;
+
+      acceptBtn.addEventListener('click', () => {
+        if (!selectedTopicName) return;
+        sendSelectedTopic(originalQuery, selectedTopicName, container);
+      });
+
+      actions.appendChild(acceptBtn);
+      box.appendChild(actions);
+
+      container.appendChild(box);
       chat.appendChild(container);
       chat.scrollTop = chat.scrollHeight;
     }
 
+
     async function sendSelectedTopic(query, topicName, container) {
-      container.remove(); // quitar botones
+      // mantenemos la UI de selección, solo quitamos el bloque al confirmar
+      container.remove();
       appendUser(`Selected topic: ${topicName}`);
       const loadingEl = appendLoading();
       btn.disabled = true;
@@ -342,7 +450,8 @@
             query,
             time_budget: 30,
             level: 2,
-            selected_topic_name: topicName 
+            selected_topic_name: topicName,
+            backend: currentBackend   
           })
         });
         const data = await res.json();
@@ -356,6 +465,7 @@
         btn.disabled = false;
       }
     }
+
 
 
 
@@ -380,7 +490,8 @@
             role: 'analyst',
             query: text,
             time_budget: 30,
-            level: 2
+            level: 2,
+            backend: currentBackend
           })
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
