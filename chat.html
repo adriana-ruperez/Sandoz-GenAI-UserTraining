@@ -255,7 +255,7 @@
       width: min(420px, 70%);
       height: auto;
       opacity: 0.08;
-      filter: grayscale(100%);
+      filter: saturate(1.35) contrast(1.1);
     }
 
     /* Mensajes por encima del watermark */
@@ -580,7 +580,7 @@
       <section class="glass chat-card">
         <main id="chat" class="scrollbar-thin space-y-4">
           <div class="chat-watermark" aria-hidden="true">
-            <img src="assets/sandoz-vector-logo.svg" alt="" />
+            <img src="assets/Sandoz-Blue.svg" alt="" />
           </div>
           <!-- Welcome message -->
           <div class="row bot">
@@ -730,9 +730,9 @@
         send: "Enviar",
         userBadge: "Tú",
         welcome: "¡Hola! Soy tu Training Agent. Pregúntame lo que quieras y haré lo posible por responder.",
-        summary: "Fuentes y Citations",
+        summary: "Fuentes y Citaciones",
         sourcesLabel: "Fuentes:",
-        citationsLabel: "Citations:",
+        citationsLabel: "Citaciones:",
         loading: "Generando respuesta…",
         apiError: "Lo siento, hubo un error al llamar a la API. Revisa que el servidor esté activo y CORS habilitado.",
         helpful: "Útil",
