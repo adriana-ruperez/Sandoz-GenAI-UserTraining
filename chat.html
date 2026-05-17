@@ -318,6 +318,47 @@
       border-bottom-left-radius: 10px;
     }
 
+    /* Review pill inside Sources summary (visual only) */
+    .sources-summary{
+      display:flex;
+      align-items:center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .review-pill{
+      display:inline-flex;
+      align-items:center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(15,23,42,.14);
+      background: rgba(255,255,255,.72);
+      box-shadow: var(--shadow-soft);
+      font-size: 11px;
+      color: rgba(15,23,42,.70);
+      cursor: pointer;
+      user-select: none;
+      transition: transform .15s ease, background .15s ease, border-color .15s ease;
+      white-space: nowrap;
+    }
+
+    .review-pill:hover{
+      background: rgba(255,255,255,.88);
+      border-color: rgba(11,75,214,.25);
+    }
+    .review-pill:active{ transform: scale(.98); }
+    .review-pill.sent{
+      background: rgba(16,185,129,.12);
+      border-color: rgba(16,185,129,.28);
+    }
+
+    .review-pill svg{
+      width: 14px;
+      height: 14px;
+    }
+
+
     /* Composer */
     .composer{
       margin-top: 12px;
@@ -529,14 +570,55 @@
       outline: none;
       user-select: none;
     }
-    details > summary::-webkit-details-marker { display:none; }
+
+    /* --- Custom marker for Sources details --- */
+
+    /* 1) Hide the native marker */
+    details.sources-citations > summary::-webkit-details-marker { display: none; }
+    details.sources-citations > summary::marker { content: ""; }
+
+    /* 2) Make summary full-width clickable and aligned */
+    details.sources-citations > summary{
+      list-style: none;
+      width: 100%;
+    }
+
+    /* 3) Left group: arrow + Sources label */
+    .sources-left{
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    /* 4) Our arrow */
+    .sources-arrow{
+      width: 18px;
+      height: 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(15,23,42,.45);
+      transition: transform .15s ease;
+      flex: 0 0 auto;
+      font-size: 19px;  
+      line-height: 1;
+      font-weight: 700;
+    }
+
+    /* Rotate arrow when open */
+    details.sources-citations[open] .sources-arrow{
+      transform: rotate(90deg);
+    }
+
+    /* details > summary::-webkit-details-marker { display:none; }
     details > summary::after{
       content: "▾";
       margin-left: 6px;
       font-size: 11px;
       color: rgba(15,23,42,.45);
     }
-    details[open] > summary::after{ content:"▴"; }
+    details[open] > summary::after{ content:"▴"; } */
   </style>
 </head>
 
@@ -609,8 +691,8 @@
 
       <!-- FAQ panel (right / bottom) -->
       <aside class="glass faq">
-        <h2>Most frequently asked</h2>
-        <p>Tap a bubble to paste it into the chat input.</p>
+        <h2 id="faqTitle">Most frequently asked</h2>
+        <p id="faqSubtitle">Tap a question to paste it into the chat input.</p>
 
         <div id="faqBubbles" class="faq-bubbles">
           <!-- You will replace texts; these are placeholders -->
@@ -642,33 +724,50 @@
   <template id="msg-bot">
     <div class="row bot">
       <div class="avatar bot">STA</div>
-      <div class="bubble-ios bot msg w-full">
+      <div class="bubble-ios bot msg">
         <div class="answer prose prose-sm max-w-none"></div>
 
         <!-- Feedback buttons -->
         <div class="feedback-buttons">
-          <button class="feedback-btn" data-feedback="1" title="Respuesta útil">
-            👍 <span data-i18n-helpful>Útil</span>
+          <button class="feedback-btn" data-feedback="1">
+            👍 <span data-i18n-helpful>Helpful</span>
           </button>
-          <button class="feedback-btn" data-feedback="-1" title="Respuesta no útil">
-            👎 <span data-i18n-not-helpful>No útil</span>
+          <button class="feedback-btn" data-feedback="-1">
+            👎 <span data-i18n-not-helpful>Not helpful</span>
           </button>
+
           <button class="feedback-submit-btn" disabled data-i18n-send-feedback>
-            Enviar feedback
+            Send feedback
           </button>
         </div>
+
         <textarea class="feedback-comment" placeholder="¿Qué se podría mejorar? (opcional)" rows="2"></textarea>
 
         <details class="mt-3 sources-citations">
-          <summary class="text-xs text-slate-500 cursor-pointer" data-i18n-summary>Sources &amp; Citations</summary>
+        <summary class="text-xs text-slate-500 cursor-pointer">
+          <div class="sources-summary">
+            <div class="sources-left">
+              <span class="sources-arrow" aria-hidden="true">▸</span>
+              <span data-i18n-summary>Sources</span>
+            </div>
+
+            <button type="button" class="review-pill" data-review-pill>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M6 3v18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                <path d="M6 4h10l-2 4 2 4H6" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+              </svg>
+              <span data-i18n-review>Review by an expert</span>
+            </button>
+          </div>
+        </summary>
           <div class="mt-2">
-            <div class="mono text-xs text-slate-700" data-i18n-sources-label>Sources:</div>
+            <!-- <div class="mono text-xs text-slate-700" data-i18n-sources-label>Sources:</div> -->
             <ul class="sources list-disc pl-5 mt-1 text-xs text-slate-600"></ul>
           </div>
-          <div class="mt-3">
+          <!-- <div class="mt-3">
             <div class="mono text-xs text-slate-700" data-i18n-citations-label>Citations:</div>
             <pre class="mono text-xs bg-white/80 border border-slate-200 rounded-lg p-3 mt-1 overflow-x-auto citations-json"></pre>
-          </div>
+          </div> -->
         </details>
       </div>
     </div>
@@ -709,7 +808,7 @@
         send: "Send",
         userBadge: "You",
         welcome: "Hello! I'm your Training Agent. Ask me a question, and I'll do my best to answer.",
-        summary: "Sources & Citations",
+        summary: "Sources",
         sourcesLabel: "Sources:",
         citationsLabel: "Citations:",
         loading: "Generating answer…",
@@ -723,7 +822,18 @@
         backendCloud: "Cloud",
         backendLocal: "Local",
         ready: "Ready",
-        thinking: "Thinking…"
+        thinking: "Thinking…",
+        helpfulTitle: "Helpful answer",
+        notHelpfulTitle: "Not helpful answer",
+        feedbackError: "Error sending feedback. Please try again.",
+        feedbackNetworkError: "Connection error. Please try again.",
+        feedbackSentShort: "Sent ✓",
+        faqTitle: "Most frequently asked",
+        faqSubtitle: "Tap a question to paste it into the chat input.",
+        reviewTitle: "Send to review",
+        reviewSent: "Sent to review ✓",
+        reviewPill: "Review by an expert",
+
       },
       es: {
         placeholder: "Haz una pregunta o explora tu conocimiento de formación…",
@@ -744,7 +854,18 @@
         backendCloud: "Cloud",
         backendLocal: "Local",
         ready: "Listo",
-        thinking: "Pensando…"
+        thinking: "Pensando…",
+        helpfulTitle: "Respuesta útil",
+        notHelpfulTitle: "Respuesta no útil",
+        feedbackError: "Error al enviar feedback. Por favor, intenta de nuevo.",
+        feedbackNetworkError: "Error de conexión. Por favor, intenta de nuevo.",
+        feedbackSentShort: "Enviado ✓",
+        faqTitle: "Preguntas más frecuentes",
+        faqSubtitle: "Toca una pregunta para pegarla en el chat.",
+        reviewTitle: "Enviar a revisión",
+        reviewSent: "Enviado a revisión ✓",
+        reviewPill: "Revisar por un experto",
+
       }
     };
 
@@ -767,6 +888,12 @@
       backendLabelEl.textContent = t.backendLabel;
       if (chatStatus) chatStatus.textContent = t.ready;
 
+      const faqTitleEl = document.getElementById('faqTitle');
+      if (faqTitleEl) faqTitleEl.textContent = t.faqTitle;
+
+      const faqSubtitleEl = document.getElementById('faqSubtitle');
+      if (faqSubtitleEl) faqSubtitleEl.textContent = t.faqSubtitle;
+
 
       // actualizar textos de las opciones del select
       backendSelect.options[0].textContent = t.backendCloud;
@@ -784,6 +911,30 @@
       document.querySelectorAll('[data-i18n-not-helpful]').forEach(el => el.textContent = t.notHelpful);
       document.querySelectorAll('[data-i18n-send-feedback]').forEach(el => el.textContent = t.sendFeedback);
       document.querySelectorAll('.feedback-comment').forEach(el => el.placeholder = t.feedbackComment);
+
+      // Titles de feedback (tooltips)
+      document.querySelectorAll('.feedback-btn[data-feedback="1"]').forEach(el => {
+        el.setAttribute('title', t.helpfulTitle);
+      });
+      document.querySelectorAll('.feedback-btn[data-feedback="-1"]').forEach(el => {
+        el.setAttribute('title', t.notHelpfulTitle);
+      });
+
+      // Mantener texto correcto si ya se envió feedback
+      document.querySelectorAll('.feedback-submit-btn').forEach(el => {
+        if (el.classList.contains('sent')) {
+          el.textContent = t.feedbackSent; // o t.feedbackSentShort si prefieres
+        } else {
+          el.textContent = t.sendFeedback;
+        }
+      });
+
+      document.querySelectorAll('[data-i18n-review]').forEach(el => {
+        el.textContent = i18n[currentLang].reviewPill;
+      });
+      document.querySelectorAll('[data-review-pill]').forEach(el => {
+        el.setAttribute('title', i18n[currentLang].reviewTitle);
+      });
     }
 
     langToggle.addEventListener('click', () => {
@@ -848,16 +999,39 @@
       });
 
       const pre = node.querySelector('.citations-json');
-      try { pre.textContent = JSON.stringify(citations || [], null, 2); }
-      catch { pre.textContent = '[]'; }
+      if (pre) {
+        try { pre.textContent = JSON.stringify(citations || [], null, 2); }
+        catch { pre.textContent = '[]'; }
+      }
 
       node.querySelector('[data-i18n-summary]').textContent = i18n[currentLang].summary;
-      node.querySelector('[data-i18n-sources-label]').textContent = i18n[currentLang].sourcesLabel;
-      node.querySelector('[data-i18n-citations-label]').textContent = i18n[currentLang].citationsLabel;
+      const sourcesLabelEl = node.querySelector('[data-i18n-sources-label]');
+      if (sourcesLabelEl) sourcesLabelEl.textContent = i18n[currentLang].sourcesLabel;
+      //node.querySelector('[data-i18n-citations-label]').textContent = i18n[currentLang].citationsLabel;
 
       chat.appendChild(node);
 
+      //chat.appendChild(node);
+
       const botMsgElement = chat.lastElementChild;
+
+      // --- Visual-only review pill (inside <summary>) ---
+      const reviewPill = botMsgElement.querySelector('[data-review-pill]');
+      if (reviewPill) {
+        reviewPill.setAttribute('title', i18n[currentLang].reviewTitle);
+
+        reviewPill.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation(); // clave: no togglear el details
+
+          if (reviewPill.classList.contains('sent')) return;
+          reviewPill.classList.add('sent');
+
+          const label = reviewPill.querySelector('[data-i18n-review]');
+          if (label) label.textContent = i18n[currentLang].reviewSent; // si quieres que cambie
+        });
+      }
+
       setupFeedbackHandlers(botMsgElement, query, cleaned, citations);
 
       chat.scrollTop = chat.scrollHeight;
@@ -1073,12 +1247,8 @@
 
           submitButton.disabled = false;
 
-          if (rating === -1) {
-            commentBox.classList.add('show');
-          } else {
-            commentBox.classList.remove('show');
-            commentBox.value = '';
-          }
+          commentBox.classList.add('show');
+          setTimeout(() => commentBox.focus(), 0);
         });
       });
 
@@ -1114,13 +1284,13 @@
             commentBox.classList.remove('show');
           } else {
             console.error('Error al enviar feedback:', result.message);
-            alert('Error al enviar feedback. Por favor, intenta de nuevo.');
+            alert('i18n[currentLang].feedbackError');
             submitButton.disabled = false;
             ratingButtons.forEach(b => b.disabled = false);
           }
         } catch (err) {
           console.error('Error al enviar feedback:', err);
-          alert('Error de conexión. Por favor, intenta de nuevo.');
+          alert('i18n[currentLang].feedbackNetworkError');
           submitButton.disabled = false;
           ratingButtons.forEach(b => b.disabled = false);
         }

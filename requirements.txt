@@ -32,3 +32,8 @@ spacy
 supabase
 
 torch
+docling
+openai>=1.0.0
+pdf2image
+pillow
+poppler-utils

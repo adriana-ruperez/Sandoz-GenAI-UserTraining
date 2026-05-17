@@ -6,8 +6,8 @@ import numpy as np
 
 class LocalEmbeddingPipeline:
     """
-    Pipeline de embeddings 100% local usando sentence-transformers.
-    Por defecto: all-MiniLM-L6-v2 (384 dims, CPU-friendly).
+    Pipeline de embeddings local usando sentence-transformers.
+    Por defecto: all-MiniLM-L6-v2 (384 dims).
     """
 
     def __init__(self, model_name: str = "all-MiniLM-L6-v2"):
